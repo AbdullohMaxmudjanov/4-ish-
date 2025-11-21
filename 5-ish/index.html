@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Mini Figma — oddiy veb-dizayn muharriri</title>
+  <style>
+    :root{--bg:#0f1724;--panel:#0b1220;--muted:#9aa4b2;--accent:#7c3aed}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,system-ui,Arial;background:linear-gradient(180deg,#081024 0%,#07101b 100%);color:#e6eef8;height:100vh;display:flex}
+ 
+    .toolbar{width:84px;background:var(--panel);padding:12px;display:flex;flex-direction:column;gap:10px;border-right:1px solid rgba(255,255,255,0.03)}
+    .tool{width:60px;height:60px;border-radius:10px;background:rgba(255,255,255,0.02);display:flex;align-items:center;justify-content:center;cursor:pointer}
+    .tool.active{outline:2px solid var(--accent)}
+
+    .properties{width:260px;background:var(--panel);padding:12px;border-left:1px solid rgba(255,255,255,0.03);display:flex;flex-direction:column;gap:12px}
+    .prop-group{background:rgba(255,255,255,0.02);padding:10px;border-radius:8px}
+    .prop-group label{display:block;color:var(--muted);font-size:13px;margin-bottom:6px}
+    .prop-group input,.prop-group select{width:100%;padding:8px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+
+    .stage-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:18px}
+    .stage{width:1000px;height:640px;background:#ffffff;border-radius:8px;box-shadow:0 8px 30px rgba(2,6,23,0.6);position:relative;overflow:hidden}
+    .ruler{position:absolute;left:0;top:0;right:0;height:24px;background:linear-gradient(90deg,#f8fafc55,#f8fafc00);pointer-events:none}
+
+    .handle{position:absolute;width:10px;height:10px;background:white;border:1px solid #333;border-radius:2px}
+
+    .topbar{position:fixed;left:96px;right:276px;top:8px;height:44px;background:rgba(255,255,255,0.02);display:flex;align-items:center;gap:10px;padding:6px;border-radius:8px}
+    .btn{padding:8px 10px;border-radius:8px;background:linear-gradient(90deg,var(--accent),#06b6d4);color:white;border:0;cursor:pointer}
+    .muted{color:var(--muted);font-size:13px}
+
+    .layer-list{max-height:200px;overflow:auto}
+    .layer{padding:6px;border-radius:6px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+    .layer.selected{background:rgba(124,58,237,0.12)}
+    @media (max-width:1100px){.stage{width:90vw;height:60vh}}
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="tool active" id="selectTool" title="Select">🔲</div>
+    <div class="tool" id="rectTool" title="Rectangle">▭</div>
+    <div class="tool" id="ellipseTool" title="Ellipse">◯</div>
+    <div class="tool" id="textTool" title="Text">T</div>
+    <div class="tool" id="deleteSel" title="Delete">✖</div>
+  </div>
+
+  <div class="stage-wrap">
+    <div class="topbar">
+      <button class="btn" id="exportPNG">Export PNG</button>
+      <button class="btn" id="exportJSON">Export JSON</button>
+      <div class="muted">Shift+Drag — multiple select · Delete — remove</div>
+    </div>
+
+    <div class="stage" id="stage" tabindex="0" aria-label="Design canvas">
+      <div class="ruler"></div>
+      <svg id="svg" xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" style="background:transparent"></svg>
+    </div>
+  </div>
+
+  <div class="properties">
+    <div class="prop-group">
+      <label>Selected</label>
+      <div id="selInfo" class="muted">Hech narsa tanlanmagan</div>
+    </div>
+
+    <div class="prop-group" id="appearance" style="display:none">
+      <label>Fill color</label>
+      <input type="color" id="fillColor" value="#ff6b6b">
+      <label style="margin-top:8px">Stroke color</label>
+      <input type="color" id="strokeColor" value="#000000">
+      <label style="margin-top:8px">Stroke width</label>
+      <input type="number" id="strokeWidth" value="0" min="0" style="width:80px">
+    </div>
+
+    <div class="prop-group" id="geom" style="display:none">
+      <label>X, Y</label>
+      <input type="text" id="posXY">
+      <label style="margin-top:8px">W × H</label>
+      <input type="text" id="sizeWH">
+    </div>
+
+    <div class="prop-group">
+      <label>Layers</label>
+      <div class="layer-list" id="layers"></div>
+    </div>
+  </div>
+
+  <script>
+    (function(){
+      const svg = document.getElementById('svg');
+      const stage = document.getElementById('stage');
+      const layersEl = document.getElementById('layers');
+      const selInfo = document.getElementById('selInfo');
+      const appearance = document.getElementById('appearance');
+      const geom = document.getElementById('geom');
+      const fillInput = document.getElementById('fillColor');
+      const strokeInput = document.getElementById('strokeColor');
+      const strokeWidth = document.getElementById('strokeWidth');
+      const posXY = document.getElementById('posXY');
+      const sizeWH = document.getElementById('sizeWH');
+
+      let shapes = []; 
+      let selectedId = null;
+      let tool = 'select';
+      let pointer = {x:0,y:0};
+      let drag = null;
+
+      function uid(){return 's'+Math.random().toString(36).slice(2,9)}
+      document.getElementById('selectTool').onclick = ()=>setTool('select');
+      document.getElementById('rectTool').onclick = ()=>setTool('rect');
+      document.getElementById('ellipseTool').onclick = ()=>setTool('ellipse');
+      document.getElementById('textTool').onclick = ()=>setTool('text');
+      document.getElementById('deleteSel').onclick = deleteSelected;
+
+      function setTool(t){tool=t;document.querySelectorAll('.tool').forEach(el=>el.classList.remove('active'));
+        if(t==='select') document.getElementById('selectTool').classList.add('active');
+        if(t==='rect') document.getElementById('rectTool').classList.add('active');
+        if(t==='ellipse') document.getElementById('ellipseTool').classList.add('active');
+        if(t==='text') document.getElementById('textTool').classList.add('active');
+      }
+
+      function getLocal(evt){
+        const r = stage.getBoundingClientRect();
+        return {x: Math.round(evt.clientX - r.left), y: Math.round(evt.clientY - r.top)};
+      }
+
+      function addShape(type,x,y){
+        const id = uid();
+        const shape = {id,type,x,y,w:120,h:80,fill:'#ff6b6b',stroke:'#000000',strokeW:0,text: type==='text'?'Matn':''};
+        shapes.push(shape);
+        selectShape(id);
+        render();
+      }
+
+      function render(){
+        while(svg.firstChild) svg.removeChild(svg.firstChild);
+        shapes.forEach(s=>{
+          let el;
+          if(s.type==='rect'){
+            el = document.createElementNS('http://www.w3.org/2000/svg','rect');
+            el.setAttribute('x',s.x);el.setAttribute('y',s.y);el.setAttribute('width',s.w);el.setAttribute('height',s.h);
+            el.setAttribute('fill',s.fill);el.setAttribute('stroke',s.stroke);el.setAttribute('stroke-width',s.strokeW);
+          } else if(s.type==='ellipse'){
+            el = document.createElementNS('http://www.w3.org/2000/svg','ellipse');
+            el.setAttribute('cx',s.x + s.w/2);el.setAttribute('cy',s.y + s.h/2);el.setAttribute('rx',s.w/2);el.setAttribute('ry',s.h/2);
+            el.setAttribute('fill',s.fill);el.setAttribute('stroke',s.stroke);el.setAttribute('stroke-width',s.strokeW);
+          } else if(s.type==='text'){
+            el = document.createElementNS('http://www.w3.org/2000/svg','text');
+            el.setAttribute('x',s.x);el.setAttribute('y',s.y + 18);
+            el.setAttribute('font-size',18);el.setAttribute('fill',s.fill);
+            el.textContent = s.text;
+          }
+          el.dataset.id = s.id;
+          el.style.cursor = 'move';
+          el.addEventListener('mousedown', shapeMouseDown);
+          svg.appendChild(el);
+
+          if(s.id===selectedId){
+            const g = document.createElementNS('http://www.w3.org/2000/svg','g');
+            if(s.type==='rect' || s.type==='ellipse'){
+              const outline = document.createElementNS('http://www.w3.org/2000/svg','rect');
+              outline.setAttribute('x',s.x-6);outline.setAttribute('y',s.y-6);outline.setAttribute('width',s.w+12);outline.setAttribute('height',s.h+12);
+              outline.setAttribute('fill','none');outline.setAttribute('stroke',getComputedStyle(document.documentElement).getPropertyValue('--accent')||'#7c3aed');outline.setAttribute('stroke-width',2);
+              g.appendChild(outline);
+            } else if(s.type==='text'){
+              const bbox = {x:s.x-6,y:s.y-6,w: (s.text.length*10)+12,h:36};
+              const outline = document.createElementNS('http://www.w3.org/2000/svg','rect');
+              outline.setAttribute('x',bbox.x);outline.setAttribute('y',bbox.y);outline.setAttribute('width',bbox.w);outline.setAttribute('height',bbox.h);
+              outline.setAttribute('fill','none');outline.setAttribute('stroke','#7c3aed');outline.setAttribute('stroke-width',2);
+              g.appendChild(outline);
+            }
+            svg.appendChild(g);
+          }
+        });
+        refreshLayers();
+        updatePanel();
+      }
+
+      function findShapeById(id){return shapes.find(s=>s.id===id)}
+
+      function selectShape(id){selectedId=id;updatePanel();render();}
+
+      function deleteSelected(){ if(!selectedId) return; shapes = shapes.filter(s=>s.id!==selectedId); selectedId=null; render(); }
+
+      function refreshLayers(){ layersEl.innerHTML=''; for(let i=shapes.length-1;i>=0;i--){ const s=shapes[i]; const div=document.createElement('div'); div.className='layer'+(s.id===selectedId?' selected':''); div.innerHTML = `<div>${s.type} — ${s.id}</div><div style="opacity:.7">${s.w}×${s.h}</div>`; div.onclick=()=>{ selectShape(s.id); }; layersEl.appendChild(div);} }
+
+      function updatePanel(){ if(!selectedId){ selInfo.textContent='Hech narsa tanlanmagan'; appearance.style.display='none'; geom.style.display='none'; return; } const s=findShapeById(selectedId); selInfo.textContent = s.type+ ' · ' + s.id; appearance.style.display='block'; geom.style.display='block'; fillInput.value = toHex(s.fill); strokeInput.value = toHex(s.stroke); strokeWidth.value = s.strokeW; posXY.value = s.x+','+s.y; sizeWH.value = s.w+'×'+s.h; }
+
+      function toHex(col){ if(!col) return '#000000'; return col; }
+
+      stage.addEventListener('mousedown', function(e){
+        const p=getLocal(e); pointer=p;
+        if(tool==='rect'){ addShape('rect',p.x-60,p.y-40); }
+        else if(tool==='ellipse'){ addShape('ellipse',p.x-60,p.y-40); }
+        else if(tool==='text'){ addShape('text',p.x-20,p.y-10); }
+        else if(tool==='select'){
+          if(e.target === stage || e.target === svg){ selectedId = null; render(); }
+        }
+      });
+
+      function shapeMouseDown(e){ e.stopPropagation(); const id = e.target.dataset.id; selectShape(id); const s=findShapeById(id); const start = getLocal(e); drag = {id,ox:start.x,oy:start.y, sx:s.x, sy:s.y};
+        window.addEventListener('mousemove', shapeMouseMove);
+        window.addEventListener('mouseup', shapeMouseUp);
+      }
+      function shapeMouseMove(e){ if(!drag) return; const cur=getLocal(e); const dx=cur.x-drag.ox, dy=cur.y-drag.oy; const s=findShapeById(drag.id); s.x = Math.max(0, drag.sx + dx); s.y = Math.max(0, drag.sy + dy); render(); }
+      function shapeMouseUp(e){ drag=null; window.removeEventListener('mousemove', shapeMouseMove); window.removeEventListener('mouseup', shapeMouseUp); }
+
+      fillInput.addEventListener('input',()=>{ if(!selectedId) return; findShapeById(selectedId).fill = fillInput.value; render(); });
+      strokeInput.addEventListener('input',()=>{ if(!selectedId) return; findShapeById(selectedId).stroke = strokeInput.value; render(); });
+      strokeWidth.addEventListener('input',()=>{ if(!selectedId) return; findShapeById(selectedId).strokeW = Number(strokeWidth.value); render(); });
+      posXY.addEventListener('change',()=>{ if(!selectedId) return; const s=findShapeById(selectedId); const [x,y]=posXY.value.split(',').map(n=>parseInt(n)); if(!isNaN(x)) s.x=x; if(!isNaN(y)) s.y=y; render(); });
+      sizeWH.addEventListener('change',()=>{ if(!selectedId) return; const s=findShapeById(selectedId); const [w,h]=sizeWH.value.split('×').map(n=>parseInt(n)); if(!isNaN(w)) s.w=w; if(!isNaN(h)) s.h=h; render(); });
+
+      window.addEventListener('keydown', (e)=>{
+        if(e.key === 'Delete'){ deleteSelected(); }
+        if(e.key === 'Escape'){ setTool('select'); }
+        if((e.ctrlKey||e.metaKey) && e.key.toLowerCase() === 'z'){ 
+          shapes.pop(); selectedId=null; render();
+        }
+      });
+      document.getElementById('exportJSON').addEventListener('click', ()=>{
+        const data = JSON.stringify({width:stage.clientWidth,height:stage.clientHeight,shapes},null,2);
+        const blob = new Blob([data],{type:'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href=url; a.download='design.json'; a.click(); URL.revokeObjectURL(url);
+      });
+
+      document.getElementById('exportPNG').addEventListener('click', ()=>{
+
+        const w = stage.clientWidth; const h = stage.clientHeight;
+        let svgStr = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'>`;
+        shapes.forEach(s=>{
+          if(s.type==='rect') svgStr += `<rect x='${s.x}' y='${s.y}' width='${s.w}' height='${s.h}' fill='${s.fill}' stroke='${s.stroke}' stroke-width='${s.strokeW}' />`;
+          if(s.type==='ellipse') svgStr += `<ellipse cx='${s.x + s.w/2}' cy='${s.y + s.h/2}' rx='${s.w/2}' ry='${s.h/2}' fill='${s.fill}' stroke='${s.stroke}' stroke-width='${s.strokeW}' />`;
+          if(s.type==='text') svgStr += `<text x='${s.x}' y='${s.y+18}' font-size='18' fill='${s.fill}'>${escapeXml(s.text)}</text>`;
+        });
+        svgStr += '</svg>';
+        const img = new Image();
+        const svgBlob = new Blob([svgStr],{type:'image/svg+xml;charset=utf-8'});
+        const url = URL.createObjectURL(svgBlob);
+        img.onload = function(){
+          const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,w,h); ctx.drawImage(img,0,0);
+          const png = c.toDataURL('image/png'); const a = document.createElement('a'); a.href = png; a.download = 'design.png'; a.click(); URL.revokeObjectURL(url);
+        };
+        img.src = url;
+      });
+
+      function escapeXml(unsafe){ return unsafe.replace(/[<>&"']/g, function (c) { return {'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":"&apos;"}[c]; }); }
+      shapes.push({id:uid(),type:'rect',x:40,y:40,w:300,h:180,fill:'#7c3aed',stroke:'#000000',strokeW:0,text:''});
+      shapes.push({id:uid(),type:'text',x:80,y:80,w:0,h:0,fill:'#ffffff',stroke:'#000000',strokeW:0,text:'Salom, dunyo!'});
+      render();
+
+    })();
+  </script>
+</body>
+</html>
